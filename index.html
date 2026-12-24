@@ -373,9 +373,7 @@
 // ================================================================
 // 設定區
 // ================================================================
-const SHEET_ID = '1MKcQipyOEEXFbLwDXd7Vo0NkJP-k7bOnCwshnHAbgug';
-const SHEET_ARTICLES = '文章';
-const SHEET_SERIES   = '系列說明';
+const DATA_FILE = 'articles.csv';
 const MAX_LATEST = 3;
 
 // 四大分類 fallback
@@ -471,13 +469,7 @@ function normalizeUrl(urlStr) {
 }
 
 // ================================================================
-// 工具：gviz/tq CSV 抓取與解析
-// ================================================================
-function gvizUrl(sheetName){
-  const cacheBuster = new Date().getTime();
-  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}&t=${cacheBuster}`;
-}
-
+// 讀取同一資料夾的文章清單
 // 簡易 CSV 解析（支援雙引號包欄位、欄位內逗號／換行）
 function parseCSV(text){
   const rows = [];
@@ -505,10 +497,9 @@ function cleanHeader(h){
   return (h || '').trim().split(/[\s←]+/)[0];
 }
 
-async function fetchSheet(sheetName){
-  const res = await fetch(gvizUrl(sheetName));
-  if(!res.ok) throw new Error('無法讀取分頁：' + sheetName);
-  
+async function fetchArticles(){
+  const res = await fetch('./'+DATA_FILE, {cache:'no-store'});
+  if(!res.ok) throw new Error(DATA_FILE+' HTTP '+res.status);
   // 核心修復：徹底過濾掉可能附加在第一欄最前方的 UTF-8 BOM (\ufeff) 隱形字元
   let text = await res.text();
   text = text.replace(/^\uFEFF/, '');
@@ -516,6 +507,7 @@ async function fetchSheet(sheetName){
   const rows = parseCSV(text);
   if(rows.length === 0) return { headers:[], records:[] };
   const headers = rows[0].map(cleanHeader);
+  if(!['編號','文章標題','部落網址','發佈日'].every(h=>headers.includes(h))) throw new Error('文章 CSV 欄位不符');
   const records = rows.slice(1).map(r => {
     const obj = {};
     headers.forEach((h,idx) => { obj[h] = (r[idx] || '').trim(); });
@@ -554,26 +546,10 @@ async function init(){
   let seriesMeta = {};
 
   try {
-    const [articlesRes, seriesRes] = await Promise.all([
-      fetchSheet(SHEET_ARTICLES),
-      fetchSheet(SHEET_SERIES).catch(() => ({ records: [] }))
-    ]);
-
-    articleRows = articlesRes.records;
-
-    if (seriesRes.records && seriesRes.records.length > 0) {
-      seriesRes.records.forEach(r => {
-        const name = pick(r, ['系列名稱']);
-        if(!name) return;
-        seriesMeta[name] = {
-          desc: pick(r, ['系列說明']) || (SERIES_FALLBACK[name]?.desc || ''),
-          color: pick(r, ['顏色']) || (SERIES_FALLBACK[name]?.color || '#8A8478'),
-          order: Number(pick(r, ['排序'])) || (SERIES_FALLBACK[name]?.order || 50),
-        };
-      });
-    }
+    articleRows = (await fetchArticles()).records;
+    if(!articleRows.length) throw new Error('文章 CSV 沒有資料');
   } catch(e){
-    app.innerHTML = `<div class="state-msg">文章資料讀取失敗，請確認試算表分享權限。<br>${escapeHTML(e.message)}</div>`;
+    app.innerHTML = `<div class="state-msg">文章資料讀取失敗，請確認網站同目錄已放置 articles.csv。<br>${escapeHTML(e.message)}</div>`;
     return;
   }
 
@@ -581,7 +557,7 @@ async function init(){
 
   // 整理文章資料
   const articles = articleRows.map(r => {
-    const id = pick(r, ['編號']);
+    const id = pick(r, ['編號']).replace(/^'/,'');
     const mainCategory = pick(r, ['思考x實踐x職涯','思考×實踐×職涯','類別']);
     const subSeries = pick(r, ['系統','系列','三大面向系列連載']);
     const cover = pick(r, ['封面']);
@@ -613,7 +589,7 @@ async function init(){
     };
   }).filter(a => a.display && a.title);
 
-  // 保存供 hash 切換時重繪使用，不需重新抓取試算表
+  // 保存供 hash 切換時重繪使用，不需重新讀取 CSV
   currentArticles = articles;
   currentSeriesMeta = seriesMeta;
 
@@ -643,7 +619,9 @@ function coverEl(article, color){
   if(article.cover && /^https?:\/\//.test(article.cover)){
     const img = document.createElement('img');
     img.className = 'cover-img';
-    img.src = article.cover;
+    img.onerror = () => img.replaceWith(coverEl({cover:''},color));
+    const drive = article.cover.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)/);
+    img.src = drive ? 'https://drive.google.com/thumbnail?id='+drive[1]+'&sz=w640' : article.cover;
     img.alt = '';
     return img;
   }
