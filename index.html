@@ -620,8 +620,9 @@ function coverEl(article, color){
     const img = document.createElement('img');
     img.className = 'cover-img';
     img.onerror = () => img.replaceWith(coverEl({cover:''},color));
-    const drive = article.cover.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)/);
-    img.src = drive ? 'https://drive.google.com/thumbnail?id='+drive[1]+'&sz=w640' : article.cover;
+    img.src = './covers/'+encodeURIComponent(article.id)+'.jpg';
+    img.width = 44;
+    img.height = 28;
     img.alt = '';
     return img;
   }
@@ -645,7 +646,7 @@ function articleRowEl(article, color){
 
   const num = document.createElement('div');
   num.className = 'callnum';
-  num.textContent = article.id || '—';
+  num.textContent = /^\d{3}$/.test(article.id) ? 'B'+article.id : (article.id || '—');
 
   const main = document.createElement('div');
   main.className = 'article-main';
